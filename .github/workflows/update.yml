@@ -194,9 +194,10 @@ jobs:
         run: python 14_note_track.py || echo "note紹介記事検証スキップ; 前回分を維持"
 
       # 決算・経済カレンダー(今日から2週間)。軽いので毎回(push時も)作り直す。失敗したら前回分(キャッシュ)のまま
+      # (timeout-minutes の時間切れは || で受けられず全体が失敗になるので、その前に timeout で切り上げる)
       - name: 15 決算・経済カレンダー
         timeout-minutes: 8
-        run: python 15_calendar.py || echo "カレンダー取得スキップ; 前回分を維持"
+        run: timeout -k 10 420 python -u 15_calendar.py || echo "カレンダー取得スキップ; 前回分を維持"
 
       # SNS話題銘柄(日本株のみ): YouTubeの予測候補・動画数から3つのスコア → sns_jp.json。
       # 同じ株価日付の2回目は何もしない(YouTube APIの1日の枠を守る)。失敗しても前回分(キャッシュ/公開中)のまま
