@@ -453,6 +453,7 @@ function chart(box, spec) {
       el('rect', {x: x + .5, y: Math.min(y0, y1), width: Math.max(bw - 1, 1), height: Math.max(Math.abs(y1 - y0), .5), fill: (b.colorAt && b.colorAt(i)) || b.color, rx: 1.5}, svg);
     });
     if (spec.barLabels && stacked && pos > 0 && n <= 20) el('text', {x: L + cw * (i + .5), y: yL(pos) - 4, 'text-anchor': 'middle', style: 'font-size:10px;fill:var(--ink-2)'}, svg).textContent = fmt(pos, spec.dec ?? (pos < 10 ? 1 : 0));
+    else if (spec.zeroLabel && bars.length && bars[0].vals[i] === 0) el('text', {x: L + cw * (i + .5), y: yL(0) - 4, 'text-anchor': 'middle', style: 'font-size:10px;fill:var(--down)'}, svg).textContent = spec.zeroLabel;
   }
   lines.forEach(l => {
     const y = l.axis === 'r' ? yR : yL; if (!y) return;
@@ -532,6 +533,8 @@ function lineChart(box, spec) {
 }
 
 /* ---------- 成長率(年率) ---------- */
+// 1株配当の推移 dv の1年=[年, 年間配当, 通常配当]。12か月でない年度だけ、うしろに 月数・前後の年とくらべる額(dividend/div_series.reg_list) が付く
+const dvReg = x => x[4] ?? x[2];
 function cagr(vals, k) {
   const n = vals.length - 1; if (n - k < 0) return null;
   const a = vals[n - k], b = vals[n];
@@ -585,7 +588,7 @@ function init() {
 
   /* ===== 業績: 成長率 ===== */
   if (S) {
-  const regDv = HAS_DIV ? D.dv.map(x => x[2]) : [];
+  const regDv = HAS_DIV ? D.dv.map(dvReg) : [];
   const ifrs = S.ord.every(v => v == null) && S.op.some(v => v != null);
   const G = [['売上', S.rev], ['粗利(売上総利益)', S.gross], ['営業利益', S.op], [US ? '税引前利益' : ifrs ? '税引前利益(国際会計基準)' : '経常利益', US || ifrs ? S.pt : S.ord], ['純利益', S.ni],
     ['1株利益(EPS)', S.eps], [US ? '1株配当' : '1株配当(通常)', regDv], ['営業CF', S.ocf]];
@@ -652,8 +655,8 @@ function init() {
   else if (HAS_DIV) { initEval(); initDiv(); }
   else {
     const na = t => `<div class="panel"><h2 class="pt">対象外</h2><p class="sub" style="margin:6px 0 0">${t}</p></div>`;
-    $('#eval-na').innerHTML = na('この銘柄は配当を出していない(または高配当データの対象外の)ため、配当安心スコアは計算していません。'); $('#eval-na').hidden = false; $('#eval-body').hidden = true;
-    $('#div-na').innerHTML = na('この銘柄は配当を出していないため、配当の履歴・権利日はありません。'); $('#div-na').hidden = false; $('#div-body').hidden = true;
+    $('#eval-na').innerHTML = na('この銘柄は直近の年度に配当を出していない(または高配当データの対象外の)ため、配当安心スコアは計算していません。'); $('#eval-na').hidden = false; $('#eval-body').hidden = true;
+    $('#div-na').innerHTML = na('この銘柄は直近の年度に配当を出していない(無配)ため、配当の履歴・権利日は出していません。'); $('#div-na').hidden = false; $('#div-body').hidden = true;
     $('#t-eval-s').textContent = '対象外'; $('#t-div-s').textContent = '対象外';
   }
   const tabs = [['t-chart', 'chart'], ['t-perf', 'perf'], ['t-eval', 'eval'], ['t-div', 'div']];
@@ -733,8 +736,10 @@ function initDiv() {
   });
   const dv = D.dv;
   for (let i = dv.length - 1; i >= Math.max(1, dv.length - 10); i--) {
-    const [y, t, r] = dv[i], pr = dv[i - 1][2], sp = t - r;
-    if (r > pr * 1.001) ev.push([`${y}年度`, 'inc', '増配', `${fmt(pr, 1)}円 → ${fmt(r, 1)}円(${pct(100 * (r / pr - 1))})`, String(y)]);
+    const [y, t, , mo] = dv[i], r = dvReg(dv[i]), pr = dvReg(dv[i - 1]), sp = t - dv[i][2];
+    if (!r || !pr) { if (r || pr) ev.push([`${y}年度`, r ? 'inc' : 'cut', r ? '配当を開始・再開' : '無配', r ? `無配 → ${fmt(dv[i][2], 1)}円` : `${fmt(pr, 1)}円 → 無配`, String(y)]); }
+    else if (mo || dv[i - 1][3]) { if (mo || r > pr * 1.001 || r < pr * 0.99) ev.push([`${y}年度`, r > pr * 1.001 ? 'inc' : r < pr * 0.99 ? 'cut' : 'pol', r > pr * 1.001 ? '増配' : r < pr * 0.99 ? '減配' : `${mo}か月決算`, `${fmt(dv[i - 1][2], 1)}円 → ${fmt(dv[i][2], 1)}円(${mo ? `この年度は決算月の変更で${mo}か月分。12か月あたり${fmt(dv[i][2] * 12 / mo, 1)}円` : `前の年度は${dv[i - 1][3]}か月分`})`, String(y)]); }
+    else if (r > pr * 1.001) ev.push([`${y}年度`, 'inc', '増配', `${fmt(pr, 1)}円 → ${fmt(r, 1)}円(${pct(100 * (r / pr - 1))})`, String(y)]);
     else if (r < pr * 0.99) ev.push([`${y}年度`, 'cut', '減配', `${fmt(pr, 1)}円 → ${fmt(r, 1)}円(${pct(100 * (r / pr - 1))})`, String(y)]);
     if (sp > 0.01) ev.push([`${y}年度`, 'sp', '特別・記念', `通常配当とは別に${fmt(sp, 1)}円`, String(y)]);
   }
@@ -792,12 +797,12 @@ function drawAll() {
   }
   for (const p of ['chart', 'perf', 'div']) if (!$('#' + p).hidden) CH[p].forEach(c => (c.line ? lineChart : chart)($('#' + c.id), c.f()));
   if (!$('#div').hidden && HAS_DIV) {
-    const H = D.dv.slice(-20), cut = new Set(H.map((h, i) => i > 0 && h[2] < H[i - 1][2] * 0.99 ? i : -1));
-    chart($('#dps-chart'), {key: 'dvh', labels: H.map(h => String(h[0])), labelSuffix: '年度', unitL: UP, barLabels: true, dec: PD,
+    const H = D.dv.slice(-20), cut = new Set(H.map((h, i) => i > 0 && dvReg(h) < dvReg(H[i - 1]) * 0.99 ? i : -1));
+    chart($('#dps-chart'), {key: 'dvh', labels: H.map(h => String(h[0])), labelSuffix: '年度', unitL: UP, barLabels: true, zeroLabel: '無配', dec: PD, notes: Object.fromEntries(H.flatMap((h, i) => h[3] ? [[i, `決算月の変更で${h[3]}か月分の配当。増配・減配は、そのままの額と12か月あたりの額の両方を見て決めています`]] : [])),
       extraLegend: `<span><i style="background:${css('--down')}"></i>減配した年(通常配当で判定)</span>`,
       bars: [{name: '通常配当', color: css('--c1'), stack: true, colorAt: i => cut.has(i) ? css('--down') : null, vals: H.map(h => h[2]), unit: UP, dec: PD},
              ...(US ? [] : [{name: '特別・記念配当', color: css('--c2'), stack: true, vals: H.map(h => h[1] - h[2] > 0.01 ? +(h[1] - h[2]).toFixed(2) : null), unit: UP, dec: 1}])],
-      foot: [US ? '決算期ごとの合計(Yahoo Finance・株式分割は今の株数に合わせて調整)' : '10年より古い年は Yahoo Finance の配当でつないでいます(決算期を変えた会社では古い年がずれることがあります)。会社予想の配当は表示予定']});
+      foot: [US ? '決算期ごとの合計(Yahoo Finance・株式分割は今の株数に合わせて調整)' : '金額は有価証券報告書に書かれている1株配当です(株式分割は今の株数に合わせて調整。有価証券報告書が手に入らない古い年は Yahoo Finance の配当。その中で1年だけデータが抜けている年は、前の年と同じ額とみなしています)。会社予想の配当は表示予定']});
   }
 }
 </script>
